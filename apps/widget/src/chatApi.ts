@@ -1,13 +1,16 @@
-import type { Message } from '@assistflow/shared';
+import type { ArchivedAction, Message } from '@assistflow/shared';
 
 export const newId = () => crypto.randomUUID();
 
-export type UiMessage = Partial<Message> & {
+export type UiMessage = Omit<Partial<Message>, 'agentAction'> & {
   id: string;
   from: string;
   content?: string;
   status?: 'sending' | 'failed'; // 访客乐观消息的发送状态
   retryText?: string; // 失败后重试用的原文
+  retryAttachments?: PendingImage[]; // 原次发送的附件快照，不取当前输入框的新附件
+  retryPreferAi?: boolean; // 切回 AI 失败后重试，仍沿用原次明确选择
+  agentAction?: ArchivedAction | null;
 };
 
 export interface PendingImage {
@@ -22,6 +25,32 @@ export function normalizeMessages(list: any[] = []): UiMessage[] {
     ...message,
     from: message.from || message.actor || 'system',
   }));
+}
+
+/** 重试沿用同一次访客消息的幂等键与内容，不能把它当作新消息。 */
+export function retryPayload(message: UiMessage) {
+  return {
+    clientMessageId: message.clientMessageId || message.id,
+    message: message.retryText ?? message.content ?? '',
+    attachments: (message.retryAttachments ?? message.attachments ?? []).map((image) => ({ ...image })),
+    preferAi: message.retryPreferAi === true,
+  };
+}
+
+/** 聊天/工具 HTTP 响应与 SSE 共用合并规则，保留另一项尚未被服务端确认的发送。 */
+export function mergeMessageSnapshot(
+  current: UiMessage[],
+  incoming: UiMessage[],
+  inflight: { userId: string; aiId: string } | null,
+): UiMessage[] {
+  const confirmed = new Set<string>();
+  for (const message of incoming) {
+    confirmed.add(message.id);
+    if (message.clientMessageId) confirmed.add(message.clientMessageId);
+  }
+  if (inflight && confirmed.has(inflight.userId)) confirmed.add(inflight.aiId);
+  const optimistic = current.filter((message) => !message.actor && !confirmed.has(message.id));
+  return optimistic.length ? [...incoming, ...optimistic] : incoming;
 }
 
 /**
@@ -100,17 +129,24 @@ export async function streamChat(
     }
   };
 
-  for (;;) {
-    const { value, done: finished } = await reader.read();
-    if (finished) break;
-    buffer += decoder.decode(value, { stream: true });
-    drain();
-  }
+  try {
+    for (;;) {
+      const { value, done: finished } = await reader.read();
+      if (finished) break;
+      buffer += decoder.decode(value, { stream: true });
+      drain();
+    }
 
-  // flush 解码器尾部 + 处理最后一段没有以空行收尾的事件
-  buffer += decoder.decode();
-  drain();
-  if (buffer.trim()) handleBlock(buffer);
+    // flush 解码器尾部 + 处理最后一段没有以空行收尾的事件
+    buffer += decoder.decode();
+    drain();
+    if (buffer.trim()) handleBlock(buffer);
+  } catch (error) {
+    // reader.read / 解析 / 服务端 error 事件都发生在流已建立之后，不能误走新请求回退。
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { phase: 'stream' });
+  } finally {
+    reader.releaseLock();
+  }
 
   // 流已建立但中途断开/异常：服务端可能已在处理，调用方不应盲目重发
   if (!done) throw Object.assign(new Error('stream ended without done event'), { phase: 'stream' });

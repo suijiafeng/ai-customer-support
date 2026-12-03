@@ -1,3 +1,5 @@
+import type { AgentActionCard } from './types.js';
+
 /**
  * 对话本地归档：服务端内存只保留每会话最近 MAX_MESSAGES_PER_SESSION 条（热窗口），
  * 溢出的旧消息由会话双方（访客 widget / 客服工作台）各自归档到浏览器 localStorage。
@@ -12,6 +14,7 @@
 
 export interface ArchivedMessage {
   id: string;
+  clientMessageId?: string | null;
   role?: string;
   actor?: string;
   content: string;
@@ -20,13 +23,19 @@ export interface ArchivedMessage {
   createdAt?: string;
   /** 原消息带图片附件（附件本体不入档） */
   hasAttachments?: boolean;
+  /** 访客安全白名单；不归档 tool、args 或 agentTrace。 */
+  agentAction?: ArchivedAction;
 }
+
+export type ArchivedAction = Pick<AgentActionCard, 'id' | 'title' | 'summary' | 'status' | 'demo'>;
 
 export interface MessageArchive {
   /** 合并一批服务端消息进归档并落盘，返回「归档 ∪ 本批」的完整时间线（窗口内消息保留原始附件） */
   merge(sessionId: string, messages: any[]): ArchivedMessage[];
   /** 读取某会话的归档 */
   load(sessionId: string): ArchivedMessage[];
+  /** 操作卡可能已移出服务端热窗口；仍按 actionId 更新本地原卡。 */
+  updateAction(sessionId: string, action: ArchivedAction): ArchivedMessage[];
 }
 
 export interface ArchiveOptions {
@@ -36,12 +45,30 @@ export interface ArchiveOptions {
   maxSessions?: number;
 }
 
+/** 操作归档只保留访客接口允许公开的字段。 */
+function safeAction(value: any): ArchivedAction | undefined {
+  if (!value || typeof value.id !== 'string' || !value.id || typeof value.title !== 'string' ||
+      typeof value.summary !== 'string' || !['pending', 'confirmed', 'cancelled', 'done', 'failed'].includes(value.status)) return undefined;
+  return { id: value.id, title: value.title, summary: value.summary, status: value.status, demo: value.demo === true };
+}
+
+function mergeAction(previous?: ArchivedAction, incoming?: ArchivedAction): ArchivedAction | undefined {
+  if (!incoming) return previous;
+  // SSE 已经确认完成后，较慢的旧 HTTP 快照不能把同一张卡退回可再次确认。
+  if (previous?.id === incoming.id && ['cancelled', 'done', 'failed'].includes(previous.status) &&
+      ['pending', 'confirmed'].includes(incoming.status)) return previous;
+  if (previous?.id === incoming.id && previous.status === 'confirmed' && incoming.status === 'pending') return previous;
+  return incoming;
+}
+
 /** 仅归档服务端确认过的消息（有 actor 字段），跳过前端乐观渲染的临时消息 */
 function toArchived(message: any): ArchivedMessage | null {
   if (!message?.id || !message?.actor) return null;
-  const hasAttachments = Array.isArray(message.attachments) && message.attachments.length > 0;
+  const hasAttachments = message.hasAttachments === true || (Array.isArray(message.attachments) && message.attachments.length > 0);
+  const agentAction = safeAction(message.agentAction);
   return {
     id: String(message.id),
+    ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
     role: message.role,
     actor: message.actor,
     content: String(message.content || '') || (hasAttachments ? '[图片]' : ''),
@@ -49,6 +76,7 @@ function toArchived(message: any): ArchivedMessage | null {
     agentName: message.agentName ?? null,
     createdAt: message.createdAt,
     ...(hasAttachments ? { hasAttachments: true } : {}),
+    ...(agentAction ? { agentAction } : {}),
   };
 }
 
@@ -98,7 +126,25 @@ export function createMessageArchive(
 
   return {
     load(sessionId: string): ArchivedMessage[] {
-      return readJson<ArchivedMessage[]>(sessionKey(sessionId), []);
+      const saved = readJson<ArchivedMessage[]>(sessionKey(sessionId), []);
+      return (Array.isArray(saved) ? saved : []).map(toArchived).filter((m): m is ArchivedMessage => m !== null);
+    },
+
+    updateAction(sessionId: string, action: ArchivedAction): ArchivedMessage[] {
+      const safe = safeAction(action);
+      const existing = this.load(sessionId);
+      if (!safe) return existing;
+      let changed = false;
+      const next = existing.map((message) => {
+        if (message.agentAction?.id !== safe.id) return message;
+        changed = true;
+        return { ...message, agentAction: mergeAction(message.agentAction, safe) };
+      });
+      if (changed) {
+        writeJson(sessionKey(sessionId), next);
+        touchIndex(sessionId);
+      }
+      return next;
     },
 
     merge(sessionId: string, messages: any[]): ArchivedMessage[] {
@@ -118,7 +164,10 @@ export function createMessageArchive(
 
       const byId = new Map<string, ArchivedMessage>();
       for (const msg of existing) byId.set(msg.id, msg);
-      for (const msg of incoming) byId.set(msg.id, msg); // 服务端最新版本覆盖旧档
+      for (const msg of incoming) {
+        const action = mergeAction(byId.get(msg.id)?.agentAction, msg.agentAction);
+        byId.set(msg.id, action ? { ...msg, agentAction: action } : msg);
+      }
 
       const merged = [...byId.values()].sort(sortByTime);
       const trimmed = merged.slice(-maxMessages);
@@ -129,7 +178,11 @@ export function createMessageArchive(
       }
       // 渲染时间线：窗口内消息返回服务端原对象（保留图片附件），
       // 仅窗口外的旧消息用归档占位（其附件本就不在本地）
-      return trimmed.map((m) => incomingById.get(m.id) ?? m);
+      return trimmed.map((m) => {
+        const raw = incomingById.get(m.id);
+        if (!raw) return m;
+        return m.agentAction ? { ...raw, agentAction: { ...raw.agentAction, ...m.agentAction } } : raw;
+      });
     },
   };
 }

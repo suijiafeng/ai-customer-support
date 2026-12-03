@@ -95,6 +95,17 @@ test('队列里的 lastMessageRole 跳过系统提示，仍标记「访客在等
   assert.equal(summary.lastMessageRole, 'user');
 });
 
+test('热窗口满80条后队列仍提供变化的最后消息ID', () => {
+  const svc = assignedSessions();
+  const messages = Array.from({ length: 80 }, (_, i) => ({ id: `m${i}`, role: 'user', actor: 'customer', content: '消息' }));
+  svc.setConversation('s1', messages);
+  assert.equal(svc.getSessionsPayload().sessions[0].lastMessageId, 'm79');
+  svc.setConversation('s1', svc.appendMessages(messages, { id: 'm80', role: 'user', actor: 'customer', content: '下一条' }));
+  const [summary] = svc.getSessionsPayload().sessions;
+  assert.equal(summary.messageCount, 80);
+  assert.equal(summary.lastMessageId, 'm80');
+});
+
 test('内存淘汰按最近使用而非最早创建：活跃的老会话不会被新会话挤出去', async () => {
   const { LIMITS } = await import('@assistflow/shared');
   const svc = new SessionsService(fakeStore());

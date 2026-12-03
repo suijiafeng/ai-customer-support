@@ -29,6 +29,11 @@ export interface VisitorSession {
   updatedAt: string;
 }
 
+export function toVisitorAction(action: AgentActionCard): NonNullable<VisitorMessage['agentAction']> {
+  const { id, title, summary, status, demo } = action;
+  return { id, title, summary, status, demo };
+}
+
 export function toVisitorMessage(m: Message): VisitorMessage {
   const out: VisitorMessage = {
     id: m.id,
@@ -41,8 +46,7 @@ export function toVisitorMessage(m: Message): VisitorMessage {
     createdAt: m.createdAt,
   };
   if (m.agentAction) {
-    const { id, title, summary, status, demo } = m.agentAction;
-    out.agentAction = { id, title, summary, status, demo };
+    out.agentAction = toVisitorAction(m.agentAction);
   }
   return out;
 }
@@ -82,6 +86,7 @@ export function toVisitorChatResponse<T>(result: T): any {
     messages: Array.isArray(r.messages) ? r.messages.map(toVisitorMessage) : [],
   };
   if (r.visitorToken) out.visitorToken = r.visitorToken;
+  if (r.action) out.action = toVisitorAction(r.action);
   if (r.alreadyHandled) out.alreadyHandled = true;
   if (r.handledByAgent) out.handledByAgent = true;
   if (r.intent !== undefined) out.intent = r.intent;

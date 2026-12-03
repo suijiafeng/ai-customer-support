@@ -71,9 +71,9 @@ function ActionCard({ action, decidingId, error, onDecide }: {
       <p className="agent-card-summary">{action.summary}</p>
       {action.demo && <div className="agent-demo">演示订单 · 不会操作真实订单</div>}
       <p className="agent-card-hint">{status.hint}</p>
+      {error && <p className="agent-card-error" role="alert">{error}</p>}
       {action.status === 'pending' && (
         <>
-          {error && <p className="agent-card-error" role="alert">{error}</p>}
           <div className="agent-card-actions">
             <button type="button" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'cancel')}>取消操作</button>
             <button type="button" className="primary" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'confirm')}>确认办理</button>
@@ -251,9 +251,11 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     setActionError(null);
     try {
       await decideAction(id, decision);
-    } catch {
+    } catch (error: any) {
       // 网络失败不能推断操作成功或失败；保留服务端状态，等待同步后再核对。
-      setActionError({ id, message: '暂未取得办理结果。请等待消息同步，核对后再试。' });
+      setActionError({ id, message: error?.code === 'action_not_found'
+        ? '操作记录已失效，请核对结果后重新发起。'
+        : '暂未取得办理结果。请等待消息同步，核对后再试。' });
     }
   }, [decideAction, decidingId]);
 

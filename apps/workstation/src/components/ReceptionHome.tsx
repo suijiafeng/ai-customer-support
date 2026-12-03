@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary } from '@assistflow/shared';
+import React, { useMemo } from 'react';
+import { compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary } from '@assistflow/shared';
 import { fmtTime, intentText, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
 import EmptyState from '../ui/EmptyState.js';
 import './ReceptionHome.css';
 
 type Focus = 'waiting' | 'reply' | 'active' | 'bot';
+export interface ReceptionView { focus: Focus; keyword: string }
 
 const SECTIONS: Array<{ key: Focus; label: string; title: string; description: string; icon: 'inbox' | 'message-circle' | 'user' | 'zap'; empty: string }> = [
   { key: 'waiting', label: '待接待', title: '等待人工接待', description: '先查看对话，发送首条回复后会话归入你的名下。', icon: 'inbox', empty: '当前没有等待人工的访客' },
@@ -32,20 +33,21 @@ interface ReceptionHomeProps {
   ready: boolean;
   connected: boolean;
   onSelect: (sessionId: string) => void;
+  view: ReceptionView;
+  onViewChange: (view: ReceptionView) => void;
 }
 
-export default function ReceptionHome({ sessions, agent, ready, connected, onSelect }: ReceptionHomeProps) {
-  const [focus, setFocus] = useState<Focus>('waiting');
-  const [keyword, setKeyword] = useState('');
+export default function ReceptionHome({ sessions, agent, ready, connected, onSelect, view, onViewChange }: ReceptionHomeProps) {
+  const { focus, keyword } = view;
+  const setKeyword = (keyword: string) => onViewChange({ ...view, keyword });
   const groups = useMemo(() => {
     const open = sessions.filter((s) => s.status !== 'closed' && String(s.status) !== 'resolved');
     const mine = open.filter((s) => s.assignedAgentId === agent.id && !isAwaitingHuman(s));
-    const recent = (a: SessionSummary, b: SessionSummary) => (b.updatedAt || '').localeCompare(a.updatedAt || '');
     return {
-      waiting: open.filter(isAwaitingHuman).sort((a, b) => Number(isUrgentSession(b)) - Number(isUrgentSession(a)) || recent(a, b)),
-      reply: mine.filter((s) => s.lastMessageRole === 'user').sort(recent),
-      active: mine.filter((s) => s.lastMessageRole !== 'user').sort(recent),
-      bot: open.filter((s) => s.status === 'bot' && !s.assignedAgentId).sort(recent),
+      waiting: open.filter(isAwaitingHuman).sort(compareWaitingSessions),
+      reply: mine.filter((s) => s.lastMessageRole === 'user').sort(compareRecentSessions),
+      active: mine.filter((s) => s.lastMessageRole !== 'user').sort(compareRecentSessions),
+      bot: open.filter((s) => s.status === 'bot' && !s.assignedAgentId).sort(compareRecentSessions),
     };
   }, [sessions, agent.id]);
   const section = SECTIONS.find((item) => item.key === focus)!;
@@ -73,7 +75,7 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
 
       <div className="reception-stats" aria-label="按接待状态筛选">
         {SECTIONS.map((item) => (
-          <button key={item.key} type="button" className={`reception-stat${focus === item.key ? ' selected' : ''}`} aria-pressed={focus === item.key} onClick={() => { setFocus(item.key); setKeyword(''); }}>
+          <button key={item.key} type="button" className={`reception-stat${focus === item.key ? ' selected' : ''}`} aria-pressed={focus === item.key} onClick={() => onViewChange({ focus: item.key, keyword: '' })}>
             <span className="reception-stat-label"><Icon name={item.icon} size={17} />{item.label}</span>
             <span className="reception-stat-number">{ready ? groups[item.key].length : '—'}<small>位</small></span>
             <span className="reception-stat-caption">{item.key === 'waiting' ? '已转人工 · 尚未认领' : item.key === 'reply' ? '访客已发送新消息' : item.key === 'active' ? '等待访客进一步回复' : '无需人工认领'}</span>

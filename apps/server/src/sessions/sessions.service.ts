@@ -285,6 +285,7 @@ export class SessionsService implements OnModuleInit {
         return {
           ...session,
           messageCount: msgs?.length || 0,
+          lastMessageId: msgs?.at(-1)?.id ?? null,
           // 系统提示不算「有人回复过」，否则队列里会把仍在等客服的会话标成已回复
           lastMessageRole: lastHumanRole(msgs),
         };

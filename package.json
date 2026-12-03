@@ -18,7 +18,7 @@
     "start:prod": "npm run build && node --experimental-sqlite --disable-warning=ExperimentalWarning apps/server/dist/main.js",
     "start:demo": "npm run build && concurrently --kill-others -n server,demo -c green,yellow \"node --experimental-sqlite --disable-warning=ExperimentalWarning apps/server/dist/main.js\" \"npm run preview --workspace assistflow-demo\"",
     "pretest": "npm run build --workspace @assistflow/shared",
-    "test": "npm test --workspace @assistflow/server",
+    "test": "npm test --workspace @assistflow/server && node --test apps/workstation/test/*.test.js",
     "smoke": "node scripts/smoke-test.js",
     "kb:drafts": "node scripts/miss-to-faq.js",
     "shots": "node scripts/project-shots.js",

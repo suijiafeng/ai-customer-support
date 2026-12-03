@@ -1,9 +1,10 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary,
+  compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary,
 } from '@assistflow/shared';
 import { fmtTime, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
+import { advanceSeenMessages, hasUnreadMessages, type SeenMessages } from '../ui/sessionReadState.js';
 
 // 列表时间：当天显示 HH:MM，非当天显示 M/D
 function fmtListTime(iso?: string): string {
@@ -31,22 +32,29 @@ function isDone(status: string): boolean {
   return status === 'closed' || status === 'resolved';
 }
 
-// 未读基线：按客服隔离持久化「每个会话已看到的消息数」
+// 未读基线按客服隔离，兼容旧版的数字基线。
 function seenStoreKey(agentId?: string): string {
   return `assistflow.seen.${agentId || 'anon'}`;
 }
-function loadSeen(agentId?: string): Record<string, number> {
-  try { return JSON.parse(localStorage.getItem(seenStoreKey(agentId)) || '{}'); } catch { return {}; }
+function loadSeen(agentId?: string): SeenMessages {
+  try {
+    const value = JSON.parse(localStorage.getItem(seenStoreKey(agentId)) || '{}');
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([, marker]) => (
+      typeof marker === 'number' || Boolean(marker && typeof marker === 'object' &&
+        typeof (marker as any).count === 'number' &&
+        (typeof (marker as any).messageId === 'string' || (marker as any).messageId === null))
+    ))) as SeenMessages;
+  } catch { return {}; }
 }
-function persistSeen(agentId: string | undefined, map: Record<string, number>) {
+function persistSeen(agentId: string | undefined, map: SeenMessages) {
   try { localStorage.setItem(seenStoreKey(agentId), JSON.stringify(map)); } catch { }
 }
 
 interface SessionItemProps {
   s: SessionSummary;
   active: boolean;
-  /** 未读消息条数，0 为已读 */
-  unread: number;
+  unread: boolean;
   /** 在接待大厅里：大厅只有转人工会话，不再重复标「人工」 */
   inHall?: boolean;
   onSelect: (id: string) => void;
@@ -60,39 +68,29 @@ const SessionItem = memo(function SessionItem({ s, active, unread, inHall = fals
   const urgent = !done && isUrgentSession(s);
   const negative = !done && s.sentiment === 'negative';
   const name = visitorDisplayName(s.displayName);
-  const initials = name.startsWith('访客 ') ? name.slice(-2) : name.slice(0, 1);
 
   return (
     <div role="listitem" className="sess-item">
       <button
         type="button"
         aria-current={active ? true : undefined}
-        className={`sess${active ? ' active' : ''}${done ? ' done' : ''}${unread > 0 ? ' unread' : ''}`}
+        className={`sess${active ? ' active' : ''}${done ? ' done' : ''}${unread ? ' unread' : ''}`}
         onClick={handleClick}
       >
-        <span className={`sess-avatar${inHall ? ' waiting' : ''}`} aria-hidden="true">{initials}</span>
         <span className="sess-main">
           <span className="sess-top">
             <span className="name" title={s.displayName}>{name}</span>
+            {waiting && !inHall && <span className="human-tag">待人工</span>}
+            {urgent && <span className="prio-tag" title="访客明确催促，或跟进事项被标为急">紧急</span>}
+            {negative && <span className="mood-tag" title="访客情绪需关注" aria-label="访客情绪需关注"><Icon name="alert-triangle" size={12} /></span>}
             <span className="sess-time" title="最近更新时间">
               {fmtListTime(s.updatedAt)}
             </span>
           </span>
           <span className="last">
             <span className="last-text">{previewText(s.lastMessage || '') || '（暂无消息）'}</span>
-            {unread > 0 && (
-              <span className="unread-count" title={`${unread} 条新消息`} aria-label={`${unread} 条新消息`}>
-                {unread > 9 ? '9+' : unread}
-              </span>
-            )}
+            {unread && <span className="unread-dot" title="有新消息" role="img" aria-label="有新消息" />}
           </span>
-          {(urgent || negative || (waiting && !inHall)) && (
-            <span className="sess-tags">
-              {waiting && !inHall && <span className="human-tag">待人工接待</span>}
-              {urgent && <span className="prio-tag" title="访客明确催促，或跟进事项被标为急">紧急</span>}
-              {negative && <span className="mood-tag"><Icon name="alert-triangle" size={12} />需关注情绪</span>}
-            </span>
-          )}
         </span>
       </button>
     </div>
@@ -129,28 +127,18 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
   // 有待接待访客时默认展开大厅。用户手动折叠后不再自动打开。
   const poolTouched = useRef(false);
 
-  // 未读标记：messageCount 超过已读基线即未读；打开会话即更新基线
-  const seenRef = useRef<Record<string, number>>({});
-  useEffect(() => { seenRef.current = loadSeen(agent?.id); }, [agent?.id]);
+  // 首次 render 即读取基线；状态变化驱动分类和行标记一起更新。
+  const agentId = agent?.id;
+  const [seenState, setSeenState] = useState(() => ({ agentId, entries: loadSeen(agentId) }));
+  const seen = useMemo(() => seenState.agentId === agentId ? seenState.entries : loadSeen(agentId), [seenState, agentId]);
   useEffect(() => {
-    const seen = seenRef.current;
-    let changed = false;
-    // 首次见到的会话以当前计数为基线，避免初次加载全员标未读
-    for (const s of sessions) {
-      if (!(s.sessionId in seen)) { seen[s.sessionId] = s.messageCount; changed = true; }
+    const next = advanceSeenMessages(sessions, seen, activeId);
+    if (next !== seen || seenState.agentId !== agentId) {
+      persistSeen(agentId, next);
+      setSeenState({ agentId, entries: next });
     }
-    // 正在查看的会话：新消息到达也持续视为已读
-    if (activeId) {
-      const act = sessions.find((s) => s.sessionId === activeId);
-      if (act && seen[activeId] !== act.messageCount) { seen[activeId] = act.messageCount; changed = true; }
-    }
-    if (changed) persistSeen(agent?.id, seen);
-  }, [sessions, activeId, agent?.id]);
-  const unreadCount = (s: SessionSummary) =>
-    s.sessionId === activeId || isDone(s.status)
-      ? 0
-      : Math.max(0, s.messageCount - (seenRef.current[s.sessionId] ?? s.messageCount));
-  const isUnread = (s: SessionSummary) => unreadCount(s) > 0;
+  }, [sessions, activeId, agentId, seen, seenState.agentId]);
+  const isUnread = (s: SessionSummary) => s.sessionId !== activeId && hasUnreadMessages(s, seen[s.sessionId]);
 
   const { pool, others, poolTotal, tabCounts, tabUnread, unreadTotal } = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -167,19 +155,10 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
       visitorDisplayName(s.displayName).toLowerCase().includes(kw) ||
       (s.lastMessage || '').toLowerCase().includes(kw) ||
       (s.inquiryId || '').toLowerCase().includes(kw);
-    const byRecent = (a: SessionSummary, b: SessionSummary) =>
-      (b.updatedAt || '').localeCompare(a.updatedAt || '');
-    const needsHuman = (s: SessionSummary) => s.status === 'waiting_human' || s.needHuman;
-
-    // 接待大厅：待人工永远置顶（AI 求救不能被普通新会话淹没），其次有新消息的，再按时间
+    // 与接待总览一致：大厅紧急优先，其余按最近更新时间。
     const pool = sessions
       .filter((s) => isPool(s) && match(s))
-      .sort(
-        (a, b) =>
-          (Number(needsHuman(b)) - Number(needsHuman(a))) ||
-          (Number(isUnread(b)) - Number(isUnread(a))) ||
-          byRecent(a, b)
-      );
+      .sort(compareWaitingSessions);
     const poolTotal = sessions.filter(isPool).length; // 不受关键字过滤的真实待接待数（搜索时与匹配数一起显示）
     const others = sessions
       .filter((s) => {
@@ -190,13 +169,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
         if (filter === 'active') return isMine(s) && !awaitingReply(s) && match(s);
         return match(s); // 全部：所有客服的进行中会话
       })
-      // 有新消息的排最上方，其次待人工，再按时间
-      .sort(
-        (a, b) =>
-          (Number(isUnread(b)) - Number(isUnread(a))) ||
-          (Number(needsHuman(b)) - Number(needsHuman(a))) ||
-          byRecent(a, b)
-      );
+      .sort(compareRecentSessions);
     // 各分类是否还有未读会话：tab 上亮绿点，直到该分类内全部查看
     const tabUnread: Record<Filter, boolean> = { reply: false, active: false, all: false, closed: false };
     const tabCounts: Record<Filter, number> = { reply: 0, active: 0, all: 0, closed: 0 };
@@ -209,9 +182,8 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
       }
       tabCounts.all += 1;
       if (isMine(s)) tabCounts[awaitingReply(s) ? 'reply' : 'active'] += 1;
-      const n = unreadCount(s);
-      if (n === 0) continue;
-      unreadTotal += n;
+      if (!isUnread(s)) continue;
+      unreadTotal += 1;
       tabUnread.all = true;
       if (isMine(s)) {
         if (awaitingReply(s)) tabUnread.reply = true;
@@ -219,7 +191,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
       }
     }
     return { pool, others, poolTotal, tabCounts, tabUnread, unreadTotal };
-  }, [sessions, filter, keyword, agent, activeId]);
+  }, [sessions, filter, keyword, agent, activeId, seen]);
 
   useEffect(() => {
     if (!poolTouched.current && poolTotal > 0) setPoolOpen(true);
@@ -232,7 +204,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
   const searching = keyword.trim().length > 0;
 
   const renderItem = (s: SessionSummary, inHall = false) => (
-    <SessionItem key={s.sessionId} s={s} active={s.sessionId === activeId} unread={unreadCount(s)} inHall={inHall} onSelect={onSelect} />
+    <SessionItem key={s.sessionId} s={s} active={s.sessionId === activeId} unread={isUnread(s)} inHall={inHall} onSelect={onSelect} />
   );
 
   return (
@@ -304,7 +276,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
           >
             <Icon name="list" size={16} />
             <span className="q-section-title">会话列表</span>
-            {unreadTotal > 0 && <span className="q-num" title={`${unreadTotal} 条新消息`}>{unreadTotal} 未读</span>}
+            {unreadTotal > 0 && <span className="q-num" title={`${unreadTotal} 个会话有新消息`}>有未读</span>}
             <Icon name="chevron-down" className={`q-caret${listOpen ? ' open' : ''}`} size={14} />
           </button>
           <div className={`q-collapse${listOpen ? ' open' : ''}`} aria-hidden={!listOpen}>
@@ -315,11 +287,12 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
                     key={f.key}
                     role="tab"
                     aria-selected={filter === f.key}
+                    aria-label={`${f.label}，${ready ? `${tabCounts[f.key]} 个会话` : '正在同步'}${tabUnread[f.key] ? '，有新消息' : ''}`}
+                    title={ready ? `${tabCounts[f.key]} 个会话` : '正在同步'}
                     className={filter === f.key ? 'active' : ''}
                     onClick={() => setFilter(f.key)}
                   >
                     <span>{f.label}{tabUnread[f.key] && <span className="q-tab-dot" title="该分类有新消息" aria-label="有新消息" />}</span>
-                    <span className="q-tab-count" aria-label={`${tabCounts[f.key]} 个会话`}>{ready ? tabCounts[f.key] : '—'}</span>
                   </button>
                 ))}
               </div>

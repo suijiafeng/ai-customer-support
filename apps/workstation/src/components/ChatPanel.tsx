@@ -29,17 +29,18 @@ const STATUS_PILL: Record<string, { label: string; tone: string }> = {
   resolved: { label: '已结束', tone: 'muted' },
 };
 
-// 宽屏下详情栏常驻右侧（设计稿三栏布局）；窄屏仍是按需弹出的浮层
+// 宽屏默认展示详情栏；只有 ≤640px 的底部抽屉有遮罩，需要接管浏览器返回。
 const DOCK_QUERY = '(min-width: 1280px)';
-function useDockedDetail(): boolean {
-  const [docked, setDocked] = useState(() => window.matchMedia(DOCK_QUERY).matches);
+const DETAIL_OVERLAY_QUERY = '(max-width: 640px)';
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
-    const mq = window.matchMedia(DOCK_QUERY);
-    const onChange = () => setDocked(mq.matches);
+    const mq = window.matchMedia(query);
+    const onChange = () => setMatches(mq.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, []);
-  return docked;
+  }, [query]);
+  return matches;
 }
 
 function AgentAudit({ sessionId, tick }: { sessionId: string | null; tick: number }) {
@@ -79,7 +80,6 @@ interface ChatPanelProps {
   /** 刚才还在看、现在被其他客服接走的会话（列表里已经没有了） */
   lostSession?: SessionSummary | null;
   onDismissLost?: () => void;
-  onBackToOverview?: () => void;
   agent: AgentIdentity;
 }
 
@@ -119,22 +119,27 @@ function LostSessionNotice({ session, agent, onDismiss }: { session: SessionSumm
   );
 }
 
-export default function ChatPanel({ session, lostSession, onDismissLost, onBackToOverview, agent }: ChatPanelProps) {
+export default function ChatPanel({ session, lostSession, onDismissLost, agent }: ChatPanelProps) {
   const sessionId = session?.sessionId || null;
   const { messages, applyServer, status, connection, reload } = useSessionMessages(sessionId);
-  const docked = useDockedDetail();
-  // 浮层模式（窄屏）：打开时压一条 history，安卓返回键可关闭
+  const docked = useMediaQuery(DOCK_QUERY);
+  const detailOverlay = useMediaQuery(DETAIL_OVERLAY_QUERY);
+  // 只有真正带遮罩的移动端抽屉进入 history，平板/桌面的详情栏直接开关。
   const [showDetail, setShowDetail] = useState(false);
-  const closeDetail = useHistoryBack(showDetail && !docked, () => setShowDetail(false));
+  const closeDetail = useHistoryBack(showDetail && detailOverlay, () => setShowDetail(false));
   // 停靠模式（宽屏）：默认展开，收起/展开不进 history
   const [dockOpen, setDockOpen] = useState(true);
   const detailVisible = docked ? dockOpen : showDetail;
+  const hideDetail = () => {
+    if (docked) setDockOpen(false);
+    else if (detailOverlay) closeDetail();
+    else setShowDetail(false);
+  };
   const toggleDetail = () => {
     if (docked) setDockOpen((v) => !v);
-    else if (showDetail) closeDetail();
+    else if (showDetail) hideDetail();
     else setShowDetail(true);
   };
-  const hideDetail = () => (docked ? setDockOpen(false) : closeDetail());
   const canResolve = useMemo(
     () => Boolean(session && (agent.role === 'admin' || session.assignedAgentId === agent.id)),
     [session, agent.role, agent.id],
@@ -167,21 +172,18 @@ export default function ChatPanel({ session, lostSession, onDismissLost, onBackT
   return (
     <main className="chat">
       <div className="chat-head">
-        <div className="chat-head-left">
-          {onBackToOverview && <button type="button" className="back-overview" onClick={onBackToOverview}>接待总览</button>}
-          <div className="chat-head-main">
-            <button
-              className="chat-head-name"
-              title={`${session.displayName}（${detailVisible ? '点击收起详情' : '点击查看会话详情'}）`}
-              onClick={toggleDetail}
-            >
-              {shortName}
-            </button>
-            <span className="chat-head-sub">
-              <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection] || connection}</span>
-              {host && <span className="chat-head-from">来自 {host}</span>}
-            </span>
-          </div>
+        <div className="chat-head-main">
+          <button
+            className="chat-head-name"
+            title={`${session.displayName}（${detailVisible ? '点击收起详情' : '点击查看会话详情'}）`}
+            onClick={toggleDetail}
+          >
+            {shortName}
+          </button>
+          <span className="chat-head-sub">
+            <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection] || connection}</span>
+            {host && <span className="chat-head-from">来自 {host}</span>}
+          </span>
         </div>
         <div className="chat-head-actions">
           <span className={`status-pill status-pill--${pill.tone}`} title={`${pill.label}${session.status === 'assigned' && session.assignedAgentName ? ` · ${session.assignedAgentName}` : ''}`}>
@@ -220,7 +222,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, onBackT
         </div>
         {detailVisible && (
           <>
-            {!docked && <div className="detail-overlay" aria-hidden="true" onClick={closeDetail} />}
+            {detailOverlay && <div className="detail-overlay" aria-hidden="true" onClick={closeDetail} />}
             <SessionDetail
               session={session}
               onClose={hideDetail}

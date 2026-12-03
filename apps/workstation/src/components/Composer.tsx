@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Message } from '@assistflow/shared';
 import {
   ApiError, requestJson, fileToDataUrl, normalizeMessages, MAX_ATTACHMENTS, MAX_IMAGE_BYTES,
@@ -85,6 +85,9 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
   const fileEl = useRef<HTMLInputElement | null>(null);
   const replyInput = useRef<HTMLTextAreaElement | null>(null);
   const composerEl = useRef<HTMLDivElement | null>(null);
+  // 同一会话离开后再进入也属于新一代，旧请求不能清理新草稿或写入新附件。
+  const generation = useRef(0);
+  const sendingGeneration = useRef<number | null>(null);
 
   // 点击 Composer 区域外部时关闭表情/快捷回复弹出层
   useEffect(() => {
@@ -102,10 +105,18 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
   // 切换会话时：恢复该会话的草稿（没有就是空），附件和弹层重置
   // 切换的这一次提交里 reply 还是上一个会话的内容，不能存进新会话：跳过一次保存
   const skipSave = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const currentGeneration = ++generation.current;
     skipSave.current = true;
-    setReply(sessionId ? loadDraft(agent.id, sessionId) : ''); setPending([]); setShowEmoji(false); setShowCanned(false);
-    requestAnimationFrame(() => replyInput.current?.focus());
+    sendingGeneration.current = null;
+    setReply(sessionId ? loadDraft(agent.id, sessionId) : ''); setPending([]); setLoading(false); setShowEmoji(false); setShowCanned(false);
+    const frame = requestAnimationFrame(() => {
+      if (generation.current === currentGeneration) replyInput.current?.focus();
+    });
+    return () => {
+      generation.current += 1;
+      cancelAnimationFrame(frame);
+    };
   }, [sessionId, agent.id]);
 
   // 每次输入都落一份草稿：会话被别的客服抢接、输入框被卸载时，内容还在
@@ -118,11 +129,18 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
   }, [reply, sessionId, agent.id]);
 
   const addFiles = useCallback(async (files: Iterable<File>) => {
+    const currentGeneration = generation.current;
+    if (!sessionId) return;
     const list = [...files].filter((f) => f && f.type.startsWith('image/') && f.size <= MAX_IMAGE_BYTES);
     if (!list.length) return;
-    const items = await Promise.all(list.map(fileToDataUrl));
-    setPending((p) => [...p, ...items].slice(0, MAX_ATTACHMENTS));
-  }, []);
+    try {
+      const items = await Promise.all(list.map(fileToDataUrl));
+      if (generation.current !== currentGeneration) return;
+      setPending((p) => [...p, ...items].slice(0, MAX_ATTACHMENTS));
+    } catch {
+      if (generation.current === currentGeneration) showToast('图片读取失败，请重试', 'error');
+    }
+  }, [sessionId]);
 
   const onPaste = useCallback((e: React.ClipboardEvent) => {
     const items = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith('image/'));
@@ -152,9 +170,12 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
   }, []);
 
   const send = useCallback(async () => {
+    const currentGeneration = generation.current;
+    const sentDraft = reply;
     const content = reply.trim();
     const attachments = pending;
-    if ((!content && attachments.length === 0) || !sessionId || loading) return;
+    if ((!content && attachments.length === 0) || !sessionId || loading || sendingGeneration.current === currentGeneration) return;
+    sendingGeneration.current = currentGeneration;
     setLoading(true);
     try {
       const data = await requestJson<{ messages: Message[] }>(
@@ -165,16 +186,26 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
           body: JSON.stringify({ content, attachments }),
         }
       );
+      // 请求成功只清理发送时的那份草稿；离开后再回来编辑的新内容仍需保留。
+      if (loadDraft(agent.id, sessionId) === sentDraft) clearDraft(agent.id, sessionId);
+      if (generation.current !== currentGeneration) return;
       onSent?.(normalizeMessages(data.messages));
-      clearDraft(agent.id, sessionId);
-      setReply(''); setPending([]); setShowEmoji(false);
+      setReply((current) => current === sentDraft ? '' : current);
+      setPending((current) => current.filter((item) => !attachments.includes(item)));
+      setShowEmoji(false);
     } catch (err) {
+      if (generation.current !== currentGeneration) return;
       // 409：发送瞬间该客户已被其他客服抢先接待。输入框内容不清空，草稿也已存好
       const conflict = err instanceof ApiError && err.status === 409;
       showToast(conflict ? '该客户已被其他客服抢先接待，你的回复已保留为草稿' : '消息发送失败，请重试', 'error');
     } finally {
-      setLoading(false);
-      requestAnimationFrame(() => replyInput.current?.focus());
+      if (generation.current === currentGeneration) {
+        sendingGeneration.current = null;
+        setLoading(false);
+        requestAnimationFrame(() => {
+          if (generation.current === currentGeneration) replyInput.current?.focus();
+        });
+      }
     }
   }, [reply, pending, sessionId, loading, onSent, agent.id]);
 

@@ -14,7 +14,7 @@ import { useHistoryBack } from './hooks/useHistoryBack.js';
 import { useResizableWidth } from './hooks/useResizableWidth.js';
 import SessionQueue from './components/SessionQueue.js';
 import ChatPanel from './components/ChatPanel.js';
-import ReceptionHome from './components/ReceptionHome.js';
+import ReceptionHome, { type ReceptionView } from './components/ReceptionHome.js';
 import Login from './components/Login.js';
 import AgentMenu from './components/AgentMenu.js';
 import OperationsPanel from './components/OperationsPanel.js';
@@ -122,6 +122,7 @@ const sideDefaultWidth = () => window.innerWidth * 0.2;
 function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () => void }) {
   const { sessions, connected, ready: queueReady } = useQueueEvents();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [receptionView, setReceptionView] = useState<ReceptionView>({ focus: 'waiting', keyword: '' });
   const [queueOpen, setQueueOpen] = useState(false);
   const closeQueue = useHistoryBack(queueOpen, () => setQueueOpen(false));
   const [view, setView] = useState<View>('sessions');
@@ -223,7 +224,7 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
                 <strong>客服工作台</strong>
                 <small>
                   <i className={`side-dot${connected ? '' : ' off'}`} aria-hidden="true" />
-                  {connected ? '实时连接' : '重连中'} · {poolCount} 位待接待
+                  {queueReady ? `${connected ? '实时连接' : '重连中'} · ${poolCount} 位待接待` : '正在同步会话'}
                 </small>
               </span>
             </button>
@@ -291,7 +292,7 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
           />
         )}
         {view === 'sessions' && !activeSession && !lostSession && (
-          <ReceptionHome sessions={sessions} agent={agent} ready={queueReady} connected={connected} onSelect={handleSelect} />
+          <ReceptionHome sessions={sessions} agent={agent} ready={queueReady} connected={connected} onSelect={handleSelect} view={receptionView} onViewChange={setReceptionView} />
         )}
         {view === 'sessions' && (activeSession || lostSession) && (
           <ChatPanel
@@ -299,7 +300,6 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
             lostSession={lostSession}
             onDismissLost={() => setActiveId(null)}
             agent={agent}
-            onBackToOverview={() => setActiveId(null)}
           />
         )}
         {view === 'system' && (

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { LIMITS } from '@assistflow/shared';
 import type { ChatResponse, Message, VisitorInfo, Workflow } from '@assistflow/shared';
 import { KeyedLock } from '../common/keyed-lock.js';
@@ -351,6 +351,12 @@ export class ChatService {
   async decideAgentAction(body: { sessionId: string; actionId: string; decision: 'confirm' | 'cancel'; siteKey?: string | null }) {
     const sessionId = String(body.sessionId || '');
     await this.sessions.loadDetail(sessionId);
+    const storedCard = this.sessions.getMessages(sessionId).find((message) => message.agentAction?.id === body.actionId)?.agentAction;
+    if (storedCard && ['done', 'cancelled', 'failed'].includes(storedCard.status)) {
+      // 服务重启后内存动作可能不存在，但已经持久化的终态仍然具有幂等效力。
+      return { sessionId, reply: '这条操作已经处理过了。', alreadyHandled: true,
+        action: storedCard, session: this.sessions.get(sessionId)!, messages: this.sessions.getMessages(sessionId) };
+    }
     // 工具开关按会话自己的租户判断，不按请求里的 siteKey
     const tenantKey = this.sessions.get(sessionId)?.tenantKey || String(body.siteKey || '').trim() || null;
     const turn = await this.agent.decide({
@@ -360,6 +366,13 @@ export class ChatService {
       tenantKey,
       message: body.decision === 'confirm' ? '访客确认办理' : '访客取消办理',
     });
+    if (!turn.action) {
+      if (!storedCard) throw new NotFoundException({ error: 'action_not_found', msg: 'action_not_found' });
+      // 未保存可执行参数时不能从展示摘要重建操作，更不能把丢失的动作一直显示成待确认。
+      turn.action = { ...storedCard, status: 'failed' };
+      turn.reply = '这条操作记录已失效，无法继续办理。请先核对订单结果；如仍需办理，请重新发起或转人工。';
+      turn.degraded = true;
+    }
     if (turn.alreadyHandled) {
       // 幂等：连点「确认」或重放请求时，第一次已经落库了结果，这里原样返回当前会话，
       // 不再追加「这条操作已经处理过了」之类的消息污染聊天记录，也不触发会话更新推送
@@ -367,6 +380,7 @@ export class ChatService {
         sessionId,
         reply: turn.reply,
         alreadyHandled: true,
+        action: turn.action,
         session: this.sessions.get(sessionId)!,
         messages: this.sessions.getMessages(sessionId),
       };
@@ -405,6 +419,6 @@ export class ChatService {
       });
     }
     this.sessionTicket.notify(sessionId);
-    return { sessionId, reply: turn.reply, session: this.sessions.get(sessionId)!, messages: nextHistory };
+    return { sessionId, reply: turn.reply, action: turn.action, session: this.sessions.get(sessionId)!, messages: nextHistory };
   }
 }

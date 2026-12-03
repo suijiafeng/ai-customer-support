@@ -90,3 +90,63 @@ test('无 storage（隐私模式等）时不抛错，仅返回本批消息', () 
   const merged = archive.merge('s1', [msg('1', 'a')]);
   assert.equal(merged.length, 1);
 });
+
+const action = (status = 'pending', id = 'action-1') => ({
+  id, title: '确认修改收货地址', summary: '演示订单 DEMO-P00101', status, demo: true,
+});
+
+test('操作卡跨热窗口与刷新保留，归档只写访客安全字段', () => {
+  const storage = fakeStorage();
+  const archive = createMessageArchive(storage, 'ns');
+  archive.merge('s1', [msg('1', '请确认', {
+    actor: 'ai', clientMessageId: 'client-1',
+    agentAction: { ...action(), tool: 'internal-tool', args: { token: 'secret-args' } },
+    agentTrace: [{ tool: 'secret-trace' }],
+  })]);
+  const merged = archive.merge('s1', [msg('2', '后续消息')]);
+  assert.deepEqual(merged[0].agentAction, action());
+  const reloaded = createMessageArchive(storage, 'ns').load('s1');
+  assert.deepEqual(reloaded[0].agentAction, action());
+  assert.equal(reloaded[0].clientMessageId, 'client-1');
+  const persisted = JSON.stringify([...storage._map.values()]);
+  for (const field of ['internal-tool', 'secret-args', 'secret-trace', 'agentTrace']) {
+    assert.ok(!persisted.includes(field), `${field} must not be archived`);
+  }
+});
+
+test('顶层 action 按 actionId 更新窗口外原卡及重复卡，不改其他操作', () => {
+  const archive = createMessageArchive(fakeStorage(), 'ns');
+  archive.merge('s1', [
+    msg('1', '原卡', { actor: 'ai', agentAction: action() }),
+    msg('2', '同一次操作的历史卡', { actor: 'ai', agentAction: action() }),
+    msg('3', '另一操作', { actor: 'ai', agentAction: action('pending', 'action-2') }),
+  ]);
+  archive.merge('s1', [msg('4', '窗口内新消息')]);
+  archive.updateAction('s1', action('done'));
+  assert.deepEqual(archive.load('s1').map((message) => message.agentAction?.status), ['done', 'done', 'pending', undefined]);
+  assert.deepEqual(archive.load('s1')[0].agentAction, action('done'));
+});
+
+test('较慢的 pending/confirmed 快照不把已完成、取消或失败的卡片变回可操作', () => {
+  for (const status of ['done', 'cancelled', 'failed']) {
+    const archive = createMessageArchive(fakeStorage(), 'ns');
+    archive.merge('s1', [msg('1', '原卡', { actor: 'ai', agentAction: action(status) })]);
+    for (const staleStatus of ['pending', 'confirmed']) {
+      const merged = archive.merge('s1', [msg('1', '原卡', { actor: 'ai', agentAction: action(staleStatus) })]);
+      assert.equal(merged[0].agentAction.status, status);
+      assert.equal(archive.load('s1')[0].agentAction.status, status);
+    }
+  }
+});
+
+test('读取旧归档也剔除内部操作字段，并保留图片占位标记', () => {
+  const storage = fakeStorage();
+  storage.setItem('ns.s1', JSON.stringify([msg('1', '[图片]', {
+    hasAttachments: true, agentAction: { ...action('failed'), tool: 'private', args: { key: 'private' } },
+    agentTrace: ['private'],
+  })]));
+  const [loaded] = createMessageArchive(storage, 'ns').load('s1');
+  assert.deepEqual(loaded.agentAction, action('failed'));
+  assert.equal(loaded.hasAttachments, true);
+  assert.equal(loaded.agentTrace, undefined);
+});

@@ -228,6 +228,8 @@ export interface TenantStats {
 /** 队列视图里的会话（附带消息数） */
 export interface SessionSummary extends Session {
   messageCount: number;
+  /** 服务端当前最后一条消息的稳定标识；未读判定不能依赖有上限的热窗口长度。 */
+  lastMessageId?: string | null;
   /** 最后一条消息的发送方：user=访客（客服欠回复），assistant=AI/客服（等访客回） */
   lastMessageRole?: 'user' | 'assistant' | null;
 }
