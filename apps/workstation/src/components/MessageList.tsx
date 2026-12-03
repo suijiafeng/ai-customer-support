@@ -2,9 +2,10 @@ import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { fmtTime, type UiMessage } from '../api.js';
 import { Markdown } from '../ui/markdown.js';
 import Icon from '../ui/Icon.js';
+import { agentStatus, agentToolLabel } from '../ui/agentLabels.js';
 
 /**
- * 客服消息按真实发送者显示：只有当前登录客服自己发的才是「本」并且不写名字；
+ * 客服消息按真实发送者显示：当前登录客服自己发的显示为「我」；
  * 管理员插话、同事接手前的回复都写明是谁，例如「管理员 · 客服9527」。
  */
 function agentLabel(m: UiMessage): string {
@@ -15,7 +16,7 @@ function agentLabel(m: UiMessage): string {
 function avatarText(m: UiMessage, mine: boolean): string {
   if (m.from === 'customer') return '访';
   if (m.from === 'ai') return 'AI';
-  if (mine) return '本';
+  if (mine) return '我';
   if (m.agentRole === 'admin') return '管';
   const digits = String(m.agentName || m.agentId || '').match(/\d+/)?.[0];
   return digits ? digits.slice(-2) : '客';
@@ -46,8 +47,8 @@ const MessageRow = memo(function MessageRow({ m, customerName, currentAgentId }:
     <div className={`row ${m.from}${otherAgent ? ' other-agent' : ''}`}>
       <div className={`avatar ${m.from}${otherAgent ? ' other' : ''}${m.agentRole === 'admin' && otherAgent ? ' admin' : ''}`} aria-hidden="true">{avatarText(m, mine)}</div>
       <div className="col">
-        {!mine && <div className="meta">{who}</div>}
-        <div className="bubble">
+        <div className="message-meta"><span>{mine ? '我' : who}</span>{time && <time className="message-time" dateTime={m.createdAt}>{time}</time>}</div>
+        {(!m.agentAction || m.content !== m.agentAction.summary || Boolean(m.attachments?.length)) && <div className="bubble">
           {m.content && <RichText text={m.content} markdown={m.from !== 'customer'} />}
           {m.attachments?.length > 0 && (
             <div className="imgs">
@@ -61,20 +62,28 @@ const MessageRow = memo(function MessageRow({ m, customerName, currentAgentId }:
               ))}
             </div>
           )}
-        </div>
+        </div>}
         {m.agentTrace && m.agentTrace.length > 0 && (
-          <ul className="agent-trace">
-            {m.agentTrace.map((step, index) => (
-              <li key={`${step.tool}-${index}`}>
-                {step.demo ? '演示数据 · ' : ''}{step.tool} · {step.status} · {step.summary} · {step.durationMs}ms
-              </li>
-            ))}
-          </ul>
+          <details className="agent-trace">
+            <summary><Icon name="zap" size={13} /><span>本轮工具执行</span><span className="trace-count">{m.agentTrace.length} 项</span><Icon name="chevron-down" size={13} /></summary>
+            <ul>
+              {m.agentTrace.map((step, index) => (
+                <li key={`${step.tool}-${index}`}>
+                  <div className="trace-line"><strong>{agentToolLabel(step.tool)}</strong><span className={`action-status ${agentStatus(step.status).tone}`}>{agentStatus(step.status).label}</span></div>
+                  <p>{step.summary}</p>
+                  <small>{step.demo ? '演示数据 · ' : ''}{step.durationMs} ms</small>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
         {m.agentAction && (
-          <div className="agent-trace">待确认：{m.agentAction.title}（{m.agentAction.status}）{m.agentAction.demo ? ' · 演示数据' : ''}</div>
+          <section className={`message-action message-action--${agentStatus(m.agentAction.status).tone}`} aria-label={m.agentAction.title}>
+            <div className="message-action-head"><strong>{m.agentAction.title}</strong><span className={`action-status ${agentStatus(m.agentAction.status).tone}`}>{agentStatus(m.agentAction.status).label}</span></div>
+            <p>{m.agentAction.summary}</p>
+            <div className="message-action-foot">{m.agentAction.demo && <span>演示数据</span>}{m.agentAction.status === 'pending' && <span>由访客在挂件中确认</span>}</div>
+          </section>
         )}
-        {time && <div className="time">{time}</div>}
       </div>
     </div>
   );
@@ -84,7 +93,7 @@ interface MessageListProps {
   messages: UiMessage[];
   customerName?: string;
   status?: 'loading' | 'ready' | 'error';
-  /** 当前登录客服 id：只有他自己发的消息显示为「本」 */
+  /** 当前登录客服 id：只有他自己发的消息显示为「我」 */
   currentAgentId?: string;
 }
 

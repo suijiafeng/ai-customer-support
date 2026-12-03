@@ -104,7 +104,7 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
   const skipSave = useRef(false);
   useEffect(() => {
     skipSave.current = true;
-    setReply(sessionId ? loadDraft(agent.id, sessionId) : ''); setPending([]); setShowEmoji(false);
+    setReply(sessionId ? loadDraft(agent.id, sessionId) : ''); setPending([]); setShowEmoji(false); setShowCanned(false);
     requestAnimationFrame(() => replyInput.current?.focus());
   }, [sessionId, agent.id]);
 
@@ -232,7 +232,7 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
             value={reply}
             rows={2}
             placeholder="输入回复…"
-            aria-label="开发者回复"
+            aria-label="客服回复"
             onChange={(e) => setReply(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}

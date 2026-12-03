@@ -45,12 +45,12 @@ export default function SessionDetail({ session, onClose, canResolve = true, doc
   return (
     <aside className={`detail-pane${docked ? ' docked' : ''}`} aria-label="会话详情">
       <div className="detail-head">
-        <span>会话信息</span>
-        <button className="detail-close" aria-label="收起详情" onClick={onClose}>×</button>
+        <span>会话详情</span>
+        <button className="detail-close" aria-label="收起详情" onClick={onClose}><Icon name="x" size={16} /></button>
       </div>
       <div className="detail-scroll">
         <section>
-          <h4>访客</h4>
+          <h4>访客信息</h4>
           <dl>
             {session.profile?.contact && <div><dt>联系方式</dt><dd>{session.profile.contact}</dd></div>}
             {session.visitor?.code && (
@@ -73,22 +73,24 @@ export default function SessionDetail({ session, onClose, canResolve = true, doc
                 </dd>
               </div>
             )}
-            {session.visitor?.ip && <div><dt>IP 地址</dt><dd className="mono">{session.visitor.ip}</dd></div>}
-            {session.visitor?.device && <div><dt>设备</dt><dd>{session.visitor.device}</dd></div>}
-            {session.visitor?.pageUrl && (
-              <div>
-                <dt>发起页面</dt>
-                <dd><a href={session.visitor.pageUrl} target="_blank" rel="noopener noreferrer">{session.visitor.pageUrl}</a></dd>
-              </div>
-            )}
             <div><dt>开始时间</dt><dd>{fmtTime(session.createdAt) || '—'}</dd></div>
             <div><dt>优先级</dt><dd>{isUrgentSession(session) ? <span className="prio-tag">急</span> : '普通'}</dd></div>
           </dl>
+          {(session.visitor?.ip || session.visitor?.device || session.visitor?.pageUrl) && (
+            <details className="detail-technical">
+              <summary>来源与设备<Icon name="chevron-down" size={14} /></summary>
+              <dl>
+                {session.visitor?.ip && <div><dt>IP 地址</dt><dd className="mono">{session.visitor.ip}</dd></div>}
+                {session.visitor?.device && <div><dt>设备</dt><dd>{session.visitor.device}</dd></div>}
+                {session.visitor?.pageUrl && <div><dt>发起页面</dt><dd><a href={session.visitor.pageUrl} target="_blank" rel="noopener noreferrer">{session.visitor.pageUrl}</a></dd></div>}
+              </dl>
+            </details>
+          )}
         </section>
 
         {wf && (
-          <section>
-            <h4>AI 诊断</h4>
+          <section className="detail-analysis">
+            <h4><Icon name="zap" size={15} />AI 辅助信息</h4>
             <dl>
               <div><dt>最近意图</dt><dd>{intentText(wf.intent)}</dd></div>
               <div><dt>情绪</dt><dd>{SENTIMENT_TEXT[wf.sentiment] || wf.sentiment}</dd></div>
@@ -96,9 +98,9 @@ export default function SessionDetail({ session, onClose, canResolve = true, doc
             </dl>
             {wf.sources?.length > 0 && (
               <div className="faq-sources">
-                <span className="sources-label">命中知识库</span>
+                <span className="sources-label">参考知识</span>
                 {wf.sources.map((s) => (
-                  <div key={s.id} className="faq-source">{s.question}<i>{s.score}</i></div>
+                  <div key={s.id} className="faq-source"><span>{s.question}</span><i title="本地检索匹配分值">{s.score}</i></div>
                 ))}
               </div>
             )}
@@ -117,8 +119,8 @@ export default function SessionDetail({ session, onClose, canResolve = true, doc
         )}
 
         {ticket && (
-          <section>
-            <h4>跟进事项</h4>
+          <section className="detail-ticket">
+            <h4><Icon name="list" size={15} />跟进事项</h4>
             <dl>
               <div><dt>编号</dt><dd className="mono">{ticket.id}</dd></div>
               <div><dt>状态</dt><dd>{TICKET_STATUS[ticket.status] || ticket.status}</dd></div>

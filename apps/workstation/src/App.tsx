@@ -14,6 +14,7 @@ import { useHistoryBack } from './hooks/useHistoryBack.js';
 import { useResizableWidth } from './hooks/useResizableWidth.js';
 import SessionQueue from './components/SessionQueue.js';
 import ChatPanel from './components/ChatPanel.js';
+import ReceptionHome from './components/ReceptionHome.js';
 import Login from './components/Login.js';
 import AgentMenu from './components/AgentMenu.js';
 import OperationsPanel from './components/OperationsPanel.js';
@@ -188,7 +189,7 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
               onClick={() => systemMenuOpen ? closeSystemMenu() : setSystemMenuOpen(true)}
             ><Icon name="menu" size={20} /></button>
           )}
-          <button className="brand" type="button" onClick={() => setView('sessions')}>
+          <button className="brand" type="button" onClick={() => { setView('sessions'); setActiveId(null); }}>
             AssistFlow 客服工作台
           </button>
         </div>
@@ -216,7 +217,7 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
           style={{ '--side-w': `${side.width}px` } as React.CSSProperties}
         >
           <div className="side-head">
-            <button className="side-brand" type="button" onClick={() => setView('sessions')}>
+            <button className="side-brand" type="button" title="返回接待总览" onClick={() => { setView('sessions'); setActiveId(null); }}>
               <span className="side-logo"><Icon name="brand" size={16} /></span>
               <span className="side-brand-text">
                 <strong>客服工作台</strong>
@@ -289,12 +290,16 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
             aria-hidden="true"
           />
         )}
-        {view === 'sessions' && (
+        {view === 'sessions' && !activeSession && !lostSession && (
+          <ReceptionHome sessions={sessions} agent={agent} ready={queueReady} connected={connected} onSelect={handleSelect} />
+        )}
+        {view === 'sessions' && (activeSession || lostSession) && (
           <ChatPanel
             session={activeSession}
             lostSession={lostSession}
             onDismissLost={() => setActiveId(null)}
             agent={agent}
+            onBackToOverview={() => setActiveId(null)}
           />
         )}
         {view === 'system' && (

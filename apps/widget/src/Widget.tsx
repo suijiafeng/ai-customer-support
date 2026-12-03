@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fmtTime, linkParts } from '@assistflow/shared';
+import { fmtTime, linkParts, type AgentActionCard } from '@assistflow/shared';
 import { Markdown } from './markdown.js';
 import { newId, type PendingImage } from './chatApi.js';
 import { useDraggablePanel, type ResizeDir } from './hooks/useDraggablePanel.js';
@@ -43,11 +43,53 @@ const QUICK_MESSAGES = [
   '如何联系客户服务？',
 ];
 
+// 只读取访客接口公开的字段；工具名、参数和调用记录不属于访客卡片。
+type VisitorAction = Pick<AgentActionCard, 'id' | 'title' | 'summary' | 'status' | 'demo'>;
+const ACTION_STATUS: Record<AgentActionCard['status'], { label: string; hint: string; tone: string }> = {
+  pending: { label: '待你确认', hint: '确认后才会办理这项操作。', tone: 'pending' },
+  confirmed: { label: '已确认，处理中', hint: '请等待办理结果。', tone: 'pending' },
+  cancelled: { label: '已取消', hint: '这项请求已取消。', tone: 'muted' },
+  done: { label: '已完成', hint: '办理结果已更新，请查看后续回复。', tone: 'success' },
+  failed: { label: '办理未完成', hint: '请查看回复中的原因，或转人工协助。', tone: 'error' },
+};
+
+function ActionCard({ action, decidingId, error, onDecide }: {
+  action: VisitorAction;
+  decidingId: string | null;
+  error?: string;
+  onDecide: (id: string, decision: 'confirm' | 'cancel') => void;
+}) {
+  const status = ACTION_STATUS[action.status] || { label: '状态暂不可用', hint: '请等待消息同步后核对结果。', tone: 'muted' };
+  const submitting = decidingId === action.id;
+  return (
+    <section className={`agent-card agent-card--${status.tone}`} aria-label={action.title} aria-busy={submitting}>
+      <div className="agent-card-head">
+        <span className="agent-card-label">操作确认</span>
+        <span className="agent-card-status" role="status">{submitting ? '正在提交…' : status.label}</span>
+      </div>
+      <h3 className="agent-card-title">{action.title}</h3>
+      <p className="agent-card-summary">{action.summary}</p>
+      {action.demo && <div className="agent-demo">演示订单 · 不会操作真实订单</div>}
+      <p className="agent-card-hint">{status.hint}</p>
+      {action.status === 'pending' && (
+        <>
+          {error && <p className="agent-card-error" role="alert">{error}</p>}
+          <div className="agent-card-actions">
+            <button type="button" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'cancel')}>取消操作</button>
+            <button type="button" className="primary" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'confirm')}>确认办理</button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function Widget({ apiBase, title, siteKey, tenantId, theme }: WidgetProps) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [pending, setPending] = useState<PendingImage[]>([]); // 待发送图片附件
   const [showQuick, setShowQuick] = useState(false);
+  const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null);
   // 触屏设备（手机/平板）没有物理 Enter/Shift，占位文字不提键盘快捷键；软键盘回车键显示为「发送」
   const [touch] = useState(
     () => typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches,
@@ -167,7 +209,6 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     sending,
     atBottom,
     keyInvalid,
-    sessionId,
     listEl,
     scrollToBottom,
     resetAtBottom,
@@ -192,7 +233,29 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     onSendStart,
   });
 
-  const displayTitle = title || (sessionId ? '访客 ' + sessionId.slice(0, 20) : '访客');
+  const displayTitle = title || 'AssistFlow 在线客服';
+  const connectionText = keyInvalid
+    ? '服务暂不可用'
+    : connection === 'syncing'
+      ? '连接中，正在同步消息'
+      : connection === 'idle'
+        ? (messages.length ? '实时连接已断开' : '输入问题，开始咨询')
+        : humanAssigned
+        ? '人工客服接待中'
+        : waitingHuman
+          ? '等待人工接入 · 消息已同步'
+          : '消息已同步';
+
+  const handleDecide = useCallback(async (id: string, decision: 'confirm' | 'cancel') => {
+    if (decidingId !== null) return;
+    setActionError(null);
+    try {
+      await decideAction(id, decision);
+    } catch {
+      // 网络失败不能推断操作成功或失败；保留服务端状态，等待同步后再核对。
+      setActionError({ id, message: '暂未取得办理结果。请等待消息同步，核对后再试。' });
+    }
+  }, [decideAction, decidingId]);
 
   // 未读红点：首次同步后建立基准，之后关闭状态下收到新消息才计数；打开即清零
   const inboundCount = useMemo(
@@ -309,7 +372,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
               onClick={toggle}
             />
           )}
-          <div className={`panel${dragging ? ' dragging' : ''}`} ref={panelEl} style={panelStyle}>
+          <div className={`panel${dragging ? ' dragging' : ''}`} ref={panelEl} style={panelStyle} role="dialog" aria-label={displayTitle}>
             {!mobile &&
               RESIZE_DIRS.map((dir) => (
                 <div
@@ -334,10 +397,10 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                 </span>
                 <span className="title-text">
                   <span className="title-name">{displayTitle}</span>
-                  {!mobile && <span className={`sub ${connection === 'synced' ? 'ok' : connection === 'syncing' ? 'busy' : ''}`}>
-                    <span className="dot" />
-                    {connection === 'synced' ? '消息已同步' : connection === 'syncing' ? '正在同步' : '在线'}
-                  </span>}
+                  <span className={`sub ${keyInvalid ? 'unavailable' : connection === 'synced' ? 'ok' : connection === 'syncing' ? 'busy' : ''}`} role="status">
+                    {connection !== 'idle' && !keyInvalid && <span className="dot" aria-hidden="true" />}
+                    {connectionText}
+                  </span>
                 </span>
               </span>
               <button className="x" onClick={toggle} aria-label="关闭">×</button>
@@ -346,12 +409,14 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
               <div className="list" ref={listEl} onScroll={onListScroll}>
                 {messages.length === 0 && (
                   <>
-                    <div className="hint">
-                      您好，欢迎使用在线客服。<br />您可以输入问题、选用快捷提问，或转接人工客服。
+                    <div className="welcome">
+                      <span className="welcome-label">在线咨询</span>
+                      <h2>有什么可以帮你？</h2>
+                      <p>直接输入问题，或从下面的常见问题开始。需要更多帮助，也可以转人工。</p>
                     </div>
                     {/* 快捷提问平铺成标签：点击填入输入框（与工具栏里的快捷提问弹层行为一致） */}
                     <div className="quick-chips" aria-label="快捷提问">
-                      <span className="quick-chips-label">快捷提问</span>
+                      <span className="quick-chips-label">你可以这样问</span>
                       <div className="quick-chips-row">
                         {QUICK_MESSAGES.map((text) => (
                           <button key={text} type="button" className="quick-chip" onClick={() => { setInput(text); taEl.current?.focus(); }}>
@@ -375,7 +440,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                           {m.from === 'ai' ? '智能助手' : m.agentName || '人工客服'}
                         </div>
                       )}
-                      <div className="bubble">
+                      {(!m.agentAction || m.content !== m.agentAction.summary || Boolean(m.attachments?.length)) && <div className="bubble">
                         {m.from === 'ai' && !m.content && !m.attachments?.length && (
                           <span className="typing-dots"><i></i><i></i><i></i></span>
                         )}
@@ -411,28 +476,14 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                             ))}
                           </div>
                         )}
-                      </div>
-                      {m.agentAction?.status === 'pending' && (
-                        <div className="agent-card" role="group" aria-label={m.agentAction.title}>
-                          <div className="agent-card-title">{m.agentAction.title}</div>
-                          <p>{m.agentAction.summary}</p>
-                          {m.agentAction.demo && <div className="agent-demo">演示数据，不是真实订单系统</div>}
-                          <div className="agent-card-actions">
-                            <button type="button" disabled={decidingId !== null} onClick={() => decideAction(m.agentAction!.id, 'cancel')}>取消</button>
-                            <button
-                              type="button"
-                              className="primary"
-                              disabled={decidingId !== null}
-                              aria-busy={decidingId === m.agentAction.id}
-                              onClick={() => decideAction(m.agentAction!.id, 'confirm')}
-                            >
-                              {decidingId === m.agentAction.id ? '处理中…' : '确认'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                      {m.agentAction && m.agentAction.status !== 'pending' && (
-                        <div className="agent-card done">{m.agentAction.status === 'cancelled' ? '已取消' : m.agentAction.status === 'done' ? '已办理' : '未完成'}</div>
+                      </div>}
+                      {m.agentAction && (
+                        <ActionCard
+                          action={m.agentAction}
+                          decidingId={decidingId}
+                          error={actionError?.id === m.agentAction.id ? actionError.message : undefined}
+                          onDecide={handleDecide}
+                        />
                       )}
                       {m.from === 'customer' && m.status === 'sending' && (
                         <div className="msg-status">发送中…</div>
@@ -467,7 +518,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
               </div>
             )}
 
-            <div ref={composerAreaRef} style={{ display: 'contents' }}>
+            <div ref={composerAreaRef} className="composer-area">
             {showEmoji && (
               <div className="emoji-pop">
                 <EmojiPicker onSelect={handleEmojiSelect} />
@@ -511,6 +562,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
             <div className="composer">
               <textarea
                 rows={2}
+                aria-label="输入消息"
                 placeholder={touch ? '输入消息…' : '输入消息，Enter 发送…'}
                 enterKeyHint="send"
                 ref={taEl}
@@ -525,6 +577,8 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                   <button
                     className={`tool${showEmoji ? ' active' : ''}`}
                     title="表情"
+                    aria-label="表情"
+                    aria-pressed={showEmoji}
                     onClick={toggleEmoji}
                   >
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 13s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
@@ -532,6 +586,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                   <button
                     className={`tool${showQuick ? ' active' : ''}`}
                     title="快捷提问"
+                    aria-label="快捷提问"
                     aria-pressed={showQuick}
                     onClick={() => { setShowQuick((v) => !v); closeEmoji(); }}
                   >
@@ -551,8 +606,8 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                       转人工
                     </button>
                   )}
-                  <span className="key-hint">Shift + Enter 换行</span>
                 </div>
+                {!touch && <span className="key-hint">Shift + Enter 换行</span>}
                 <button
                   className="send"
                   onClick={() => send()}

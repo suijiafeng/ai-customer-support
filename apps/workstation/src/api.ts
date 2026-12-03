@@ -163,6 +163,7 @@ const INTENT_TEXT: Record<string, string> = {
   general: '一般咨询',
   duplicate: '重复发送相同消息',
   agent_conversation: '人工接待中的对话',
+  agent_tool: '查询与业务办理',
   testing: '测试性提问',
 };
 

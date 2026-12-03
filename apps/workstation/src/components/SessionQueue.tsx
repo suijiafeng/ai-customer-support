@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  isAwaitingHuman, isUrgentSession, isWaitOverdue, visitorDisplayName, URGENT_WAIT_MINUTES, type SessionSummary,
+  isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary,
 } from '@assistflow/shared';
 import { fmtTime, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
@@ -31,19 +31,6 @@ function isDone(status: string): boolean {
   return status === 'closed' || status === 'resolved';
 }
 
-// 等待时长：待人工会话显示"等了多久"来驱动接单
-function waitingFor(iso?: string): string {
-  if (!iso) return '';
-  const ms = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(ms) || ms < 0) return '';
-  const min = Math.floor(ms / 60000);
-  if (min < 1) return '刚刚';
-  if (min < 60) return `${min}分钟`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return `${h}小时`;
-  return `${Math.floor(h / 24)}天`;
-}
-
 // 未读基线：按客服隔离持久化「每个会话已看到的消息数」
 function seenStoreKey(agentId?: string): string {
   return `assistflow.seen.${agentId || 'anon'}`;
@@ -67,48 +54,47 @@ interface SessionItemProps {
 
 const SessionItem = memo(function SessionItem({ s, active, unread, inHall = false, onSelect }: SessionItemProps) {
   const handleClick = useCallback(() => onSelect(s.sessionId), [s.sessionId, onSelect]);
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.sessionId); }
-  }, [s.sessionId, onSelect]);
   const done = isDone(s.status);
-  const waiting = !done && (s.status === 'waiting_human' || s.needHuman);
-  // 规则见 @assistflow/shared 的 urgency.ts：急=访客明确催促（与跟进事项优先级同一词表）；
-  // 等待超过 SLA 只把时长变成警示色；情绪负面单独一个 ⚠
+  const waiting = !done && s.status === 'waiting_human';
+  // 紧急来自业务规则；updatedAt 只是最近活动时间，不能当作进入排队的时间。
   const urgent = !done && isUrgentSession(s);
-  const overdue = waiting && isWaitOverdue(s.updatedAt);
   const negative = !done && s.sentiment === 'negative';
+  const name = visitorDisplayName(s.displayName);
+  const initials = name.startsWith('访客 ') ? name.slice(-2) : name.slice(0, 1);
 
   return (
-    <div
-      role="listitem"
-      tabIndex={0}
-      aria-current={active}
-      className={`sess${active ? ' active' : ''}${done ? ' done' : ''}${unread > 0 ? ' unread' : ''}`}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
-    >
-      <div className="sess-main">
-        <div className="sess-top">
-          <span className="name" title={s.displayName}>{visitorDisplayName(s.displayName)}</span>
-          {waiting && !inHall && <span className="human-tag" title="访客请求人工接待">人工</span>}
-          {urgent && <span className="prio-tag" title="紧急：访客明确催促，或跟进事项被标为急">急</span>}
-          {negative && <span className="mood-tag" title="客户情绪负面，请优先安抚" aria-label="情绪负面"><Icon name="alert-triangle" size={14} /></span>}
-          <span
-            className={`sess-time${overdue ? ' overdue' : ''}`}
-            title={waiting ? (overdue ? `已等待超过 ${URGENT_WAIT_MINUTES} 分钟` : '已等待时长') : undefined}
-          >
-            {waiting ? waitingFor(s.updatedAt) : fmtListTime(s.updatedAt)}
+    <div role="listitem" className="sess-item">
+      <button
+        type="button"
+        aria-current={active ? true : undefined}
+        className={`sess${active ? ' active' : ''}${done ? ' done' : ''}${unread > 0 ? ' unread' : ''}`}
+        onClick={handleClick}
+      >
+        <span className={`sess-avatar${inHall ? ' waiting' : ''}`} aria-hidden="true">{initials}</span>
+        <span className="sess-main">
+          <span className="sess-top">
+            <span className="name" title={s.displayName}>{name}</span>
+            <span className="sess-time" title="最近更新时间">
+              {fmtListTime(s.updatedAt)}
+            </span>
           </span>
-        </div>
-        <div className="last">
-          <span className="last-text">{previewText(s.lastMessage || '') || '（暂无消息）'}</span>
-          {unread > 0 && (
-            <span className="unread-count" title={`${unread} 条新消息`} aria-label={`${unread} 条新消息`}>
-              {unread > 9 ? '9+' : unread}
+          <span className="last">
+            <span className="last-text">{previewText(s.lastMessage || '') || '（暂无消息）'}</span>
+            {unread > 0 && (
+              <span className="unread-count" title={`${unread} 条新消息`} aria-label={`${unread} 条新消息`}>
+                {unread > 9 ? '9+' : unread}
+              </span>
+            )}
+          </span>
+          {(urgent || negative || (waiting && !inHall)) && (
+            <span className="sess-tags">
+              {waiting && !inHall && <span className="human-tag">待人工接待</span>}
+              {urgent && <span className="prio-tag" title="访客明确催促，或跟进事项被标为急">紧急</span>}
+              {negative && <span className="mood-tag"><Icon name="alert-triangle" size={12} />需关注情绪</span>}
             </span>
           )}
-        </div>
-      </div>
+        </span>
+      </button>
     </div>
   );
 });
@@ -137,6 +123,7 @@ const FILTERS: Array<{ key: Filter; label: string }> = [
 export default function SessionQueue({ sessions, activeId, onSelect, open = false, agent, ready = false }: SessionQueueProps) {
   const [filter, setFilter] = useState<Filter>('reply');
   const [keyword, setKeyword] = useState('');
+  const searchInput = useRef<HTMLInputElement | null>(null);
   const [poolOpen, setPoolOpen] = useState(false);
   const [listOpen, setListOpen] = useState(true);
   // 有待接待访客时默认展开大厅。用户手动折叠后不再自动打开。
@@ -165,7 +152,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
       : Math.max(0, s.messageCount - (seenRef.current[s.sessionId] ?? s.messageCount));
   const isUnread = (s: SessionSummary) => unreadCount(s) > 0;
 
-  const { pool, others, poolTotal, tabUnread, unreadTotal } = useMemo(() => {
+  const { pool, others, poolTotal, tabCounts, tabUnread, unreadTotal } = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     // 只收明确转人工、尚未被认领的会话。未认领的 FAQ 对话 status 仍是 bot，
     // 若把它们算进大厅，「全部」会被掏空，数据概览的待跟进（只数 waiting_human）也对不上。
@@ -177,6 +164,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
     const match = (s: SessionSummary) =>
       !kw ||
       s.displayName.toLowerCase().includes(kw) ||
+      visitorDisplayName(s.displayName).toLowerCase().includes(kw) ||
       (s.lastMessage || '').toLowerCase().includes(kw) ||
       (s.inquiryId || '').toLowerCase().includes(kw);
     const byRecent = (a: SessionSummary, b: SessionSummary) =>
@@ -211,10 +199,18 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
       );
     // 各分类是否还有未读会话：tab 上亮绿点，直到该分类内全部查看
     const tabUnread: Record<Filter, boolean> = { reply: false, active: false, all: false, closed: false };
+    const tabCounts: Record<Filter, number> = { reply: 0, active: 0, all: 0, closed: 0 };
     let unreadTotal = 0;
     for (const s of sessions) {
+      if (isPool(s)) continue;
+      if (isClosed(s)) {
+        tabCounts.closed += 1;
+        continue;
+      }
+      tabCounts.all += 1;
+      if (isMine(s)) tabCounts[awaitingReply(s) ? 'reply' : 'active'] += 1;
       const n = unreadCount(s);
-      if (isPool(s) || n === 0) continue;
+      if (n === 0) continue;
       unreadTotal += n;
       tabUnread.all = true;
       if (isMine(s)) {
@@ -222,7 +218,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
         else tabUnread.active = true;
       }
     }
-    return { pool, others, poolTotal, tabUnread, unreadTotal };
+    return { pool, others, poolTotal, tabCounts, tabUnread, unreadTotal };
   }, [sessions, filter, keyword, agent, activeId]);
 
   useEffect(() => {
@@ -242,24 +238,35 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
   return (
     <section className={`queue${open ? ' open' : ''}`} aria-label="会话列表">
       <div className="queue-top">
-        <input
-          className="queue-search"
-          placeholder="搜索访客 / 消息…"
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-        />
+        <div className="queue-search-wrap">
+          <Icon name="search" size={16} />
+          <input
+            ref={searchInput}
+            className="queue-search"
+            aria-label="搜索访客或消息"
+            placeholder="搜索访客 / 消息…"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+          />
+          {keyword && (
+            <button
+              type="button"
+              className="queue-clear"
+              aria-label="清除搜索"
+              onClick={() => { setKeyword(''); searchInput.current?.focus(); }}
+            ><Icon name="x" size={14} /></button>
+          )}
+        </div>
       </div>
 
       <div className="queue-scroll">
         {/* 接待大厅 */}
         <div className="queue-section queue-pool" role="group" aria-label="接待大厅">
-          <div
+          <button
+            type="button"
             className="q-section-head"
-            role="button"
-            tabIndex={0}
             aria-expanded={poolOpen}
             onClick={togglePool}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePool(); } }}
           >
             <Icon name="inbox" size={16} />
             <span className="q-section-title">接待大厅</span>
@@ -267,12 +274,12 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
             {searching
               ? poolTotal > 0 && (
                 <span className="q-num" title={`搜索匹配 ${pool.length} 位，共 ${poolTotal} 位访客待接待`}>
-                  ({pool.length}/{poolTotal})
+                  {pool.length}/{poolTotal}
                 </span>
               )
-              : poolTotal > 0 && <span className="q-num" title={`${poolTotal} 位访客待接待`}>({poolTotal})</span>}
-            <span className={`q-caret${poolOpen ? ' open' : ''}`}>▸</span>
-          </div>
+              : <span className="q-num" title={`${poolTotal} 位访客待接待`}>{ready ? poolTotal : '—'}</span>}
+            <Icon name="chevron-down" className={`q-caret${poolOpen ? ' open' : ''}`} size={14} />
+          </button>
           <div className={`q-collapse${poolOpen ? ' open' : ''}`} aria-hidden={!poolOpen}>
             <div className="q-collapse-inner">
               <div role="list" className="q-list">
@@ -289,19 +296,17 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
 
         {/* 会话列表 */}
         <div className="queue-section" role="group" aria-label="会话列表">
-          <div
+          <button
+            type="button"
             className="q-section-head"
-            role="button"
-            tabIndex={0}
             aria-expanded={listOpen}
             onClick={() => setListOpen((v) => !v)}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setListOpen((v) => !v); } }}
           >
             <Icon name="list" size={16} />
             <span className="q-section-title">会话列表</span>
-            {unreadTotal > 0 && <span className="q-num" title={`${unreadTotal} 条会话有新消息`}>({unreadTotal})</span>}
-            <span className={`q-caret${listOpen ? ' open' : ''}`}>▸</span>
-          </div>
+            {unreadTotal > 0 && <span className="q-num" title={`${unreadTotal} 条新消息`}>{unreadTotal} 未读</span>}
+            <Icon name="chevron-down" className={`q-caret${listOpen ? ' open' : ''}`} size={14} />
+          </button>
           <div className={`q-collapse${listOpen ? ' open' : ''}`} aria-hidden={!listOpen}>
             <div className="q-collapse-inner">
               <div className="q-filter-row" role="tablist" aria-label="会话筛选">
@@ -313,18 +318,20 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
                     className={filter === f.key ? 'active' : ''}
                     onClick={() => setFilter(f.key)}
                   >
-                    {f.label}
-                    {tabUnread[f.key] && <span className="q-tab-dot" title="该分类有新消息" aria-label="有新消息" />}
+                    <span>{f.label}{tabUnread[f.key] && <span className="q-tab-dot" title="该分类有新消息" aria-label="有新消息" />}</span>
+                    <span className="q-tab-count" aria-label={`${tabCounts[f.key]} 个会话`}>{ready ? tabCounts[f.key] : '—'}</span>
                   </button>
                 ))}
               </div>
+              {searching && <p className="q-search-result" role="status">当前分类匹配 {others.length} 个会话</p>}
               <div role="list" className="q-list">
                 {others.map((s) => renderItem(s))}
                 {!others.length && (
                   <div className="section-empty">
-                    {filter === 'reply'
-                      ? (poolTotal > 0 ? '没有待回复的会话，接待大厅还有访客在等' : '没有待回复的会话，干得漂亮')
-                      : '暂无会话'}
+                    {!ready ? '正在同步会话…' : searching ? '没有匹配的会话，试试其他关键词'
+                      : filter === 'reply'
+                        ? (poolTotal > 0 ? '暂无待回复会话，可先查看接待大厅' : '暂无待回复会话')
+                        : '暂无会话'}
                   </div>
                 )}
               </div>

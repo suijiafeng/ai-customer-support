@@ -11,6 +11,7 @@ import { requestJson, type AgentIdentity } from '../api.js';
 import { clearDraft, loadDraft } from '../ui/drafts.js';
 import { copyText } from '../ui/clipboard.js';
 import { showToast } from '../ui/feedback.js';
+import { agentStatus, agentToolLabel } from '../ui/agentLabels.js';
 
 const CONNECTION_LABEL: Record<ConnectionStatus, string> = {
   synced: '消息已同步',
@@ -53,14 +54,18 @@ function AgentAudit({ sessionId, tick }: { sessionId: string | null; tick: numbe
   }, [sessionId, tick]);
   if (!entries.length) return null;
   return (
-    <div className="agent-audit" aria-label="工具调用记录">
-      <div className="agent-audit-title">工具调用记录</div>
+    <details className="agent-audit">
+      <summary><Icon name="zap" size={14} /><span>工具执行记录</span><span className="trace-count">{entries.length} 条</span><Icon name="chevron-down" size={14} /></summary>
       <ul>
         {entries.map((entry) => (
-          <li key={entry.id}>{entry.demo ? '演示数据 · ' : ''}{entry.tool} · {entry.status} · {entry.argsSummary} · {entry.durationMs}ms</li>
+          <li key={entry.id}>
+            <div className="trace-line"><strong>{agentToolLabel(entry.tool)}</strong><span className={`action-status ${agentStatus(entry.status).tone}`}>{agentStatus(entry.status).label}</span></div>
+            <p>{entry.argsSummary}</p>
+            <small>{entry.demo ? '演示数据 · ' : ''}{entry.durationMs} ms</small>
+          </li>
         ))}
       </ul>
-    </div>
+    </details>
   );
 }
 
@@ -74,6 +79,7 @@ interface ChatPanelProps {
   /** 刚才还在看、现在被其他客服接走的会话（列表里已经没有了） */
   lostSession?: SessionSummary | null;
   onDismissLost?: () => void;
+  onBackToOverview?: () => void;
   agent: AgentIdentity;
 }
 
@@ -113,7 +119,7 @@ function LostSessionNotice({ session, agent, onDismiss }: { session: SessionSumm
   );
 }
 
-export default function ChatPanel({ session, lostSession, onDismissLost, agent }: ChatPanelProps) {
+export default function ChatPanel({ session, lostSession, onDismissLost, onBackToOverview, agent }: ChatPanelProps) {
   const sessionId = session?.sessionId || null;
   const { messages, applyServer, status, connection, reload } = useSessionMessages(sessionId);
   const docked = useDockedDetail();
@@ -161,21 +167,24 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
   return (
     <main className="chat">
       <div className="chat-head">
-        <div className="chat-head-main">
-          <button
-            className="chat-head-name"
-            title={`${session.displayName}（${detailVisible ? '点击收起详情' : '点击查看会话详情'}）`}
-            onClick={toggleDetail}
-          >
-            {shortName}
-          </button>
-          <span className="chat-head-sub">
-            <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection] || connection}</span>
-            {host && <span className="chat-head-from">来自 {host}</span>}
-          </span>
+        <div className="chat-head-left">
+          {onBackToOverview && <button type="button" className="back-overview" onClick={onBackToOverview}>接待总览</button>}
+          <div className="chat-head-main">
+            <button
+              className="chat-head-name"
+              title={`${session.displayName}（${detailVisible ? '点击收起详情' : '点击查看会话详情'}）`}
+              onClick={toggleDetail}
+            >
+              {shortName}
+            </button>
+            <span className="chat-head-sub">
+              <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection] || connection}</span>
+              {host && <span className="chat-head-from">来自 {host}</span>}
+            </span>
+          </div>
         </div>
         <div className="chat-head-actions">
-          <span className={`status-pill status-pill--${pill.tone}`}>
+          <span className={`status-pill status-pill--${pill.tone}`} title={`${pill.label}${session.status === 'assigned' && session.assignedAgentName ? ` · ${session.assignedAgentName}` : ''}`}>
             {pill.label}
             {session.status === 'assigned' && session.assignedAgentName ? ` · ${session.assignedAgentName}` : ''}
           </span>
@@ -203,10 +212,10 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
           )}
           {!session.assignedAgentId && session.status !== 'closed' && (
             <div className="claim-hint-bar" role="status">
-              发送消息即接待并归入「我的会话」
+              <Icon name="message-circle" size={15} />发送首条回复后，由你接待此会话。
             </div>
           )}
-          <AgentAudit sessionId={sessionId} tick={messages.length} />
+          <AgentAudit key={sessionId} sessionId={sessionId} tick={messages.length} />
           <Composer sessionId={sessionId} agent={agent} onSent={applyServer} />
         </div>
         {detailVisible && (
