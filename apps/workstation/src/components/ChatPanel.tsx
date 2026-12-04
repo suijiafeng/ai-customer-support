@@ -8,7 +8,7 @@ import Icon from '../ui/Icon.js';
 import EmptyState from '../ui/EmptyState.js';
 import { useSessionMessages, type ConnectionStatus } from '../hooks/useSessionMessages.js';
 import { requestJson, type AgentIdentity } from '../api.js';
-import { clearDraft, loadDraft } from '../ui/drafts.js';
+import { clearDraft, loadDraft, updateAttachmentDraft } from '../ui/drafts.js';
 import { copyText } from '../ui/clipboard.js';
 import { showToast } from '../ui/feedback.js';
 import { agentStatus, agentToolLabel } from '../ui/agentLabels.js';
@@ -89,6 +89,7 @@ function LostSessionNotice({ session, agent, onDismiss }: { session: SessionSumm
   const name = visitorDisplayName(session.displayName);
   const dismiss = () => {
     clearDraft(agent.id, session.sessionId);
+    updateAttachmentDraft(agent.id, session.sessionId, (draft) => ({ ...draft, attachments: [] }));
     onDismiss?.();
   };
   return (

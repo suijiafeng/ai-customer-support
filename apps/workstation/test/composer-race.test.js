@@ -65,6 +65,11 @@ function createComposer() {
     },
     useEffect: (callback, deps) => effect(callback, deps, false),
     useLayoutEffect: (callback, deps) => effect(callback, deps, true),
+    useSyncExternalStore(subscribe, getSnapshot) {
+      const [, invalidate] = react.useState(0);
+      react.useLayoutEffect(() => subscribe(() => invalidate((value) => value + 1)), [subscribe]);
+      return getSnapshot();
+    },
   };
   class ApiError extends Error {
     constructor(message, status) { super(message); this.status = status; }
@@ -241,6 +246,41 @@ test('文件选择与剪贴板的延迟图片不能跨会话或跨代次进入�
   assert.deepEqual(app.attachments(), ['A-current']);
 });
 
+test('切回会话会恢复未发送的图片，各会话和客服的图片草稿互不影响', async () => {
+  const app = createComposer();
+  app.paste(imageFile('A-image')); await app.completeRead(0);
+  app.switchTo('B');
+  assert.deepEqual(app.attachments(), []);
+  app.pick(imageFile('B-image')); await app.completeRead(1);
+  app.switchTo('A', 'agent-2');
+  assert.deepEqual(app.attachments(), []);
+  app.switchTo('A');
+  assert.deepEqual(app.attachments(), ['A-image']);
+  app.switchTo('B');
+  assert.deepEqual(app.attachments(), ['B-image']);
+});
+
+test('发送中切走再回来不能重复发送，成功后只清理本次发送的图片', async () => {
+  const app = createComposer();
+  app.paste(imageFile('sent-image')); await app.completeRead(0);
+  const sending = app.send();
+  app.switchTo('B');
+  app.pick(imageFile('B-image')); await app.completeRead(1);
+  app.switchTo('A');
+  assert.equal(app.busy(), true);
+  assert.deepEqual(app.attachments(), ['sent-image']);
+  await app.send();
+  assert.equal(app.requests.length, 1);
+  app.paste(imageFile('new-image')); await app.completeRead(2);
+  app.requests[0].resolve({ messages: [] });
+  await sending; app.flush();
+  assert.equal(app.busy(), false);
+  assert.deepEqual(app.attachments(), ['new-image']);
+  assert.equal(app.callbacks.length, 0);
+  app.switchTo('B');
+  assert.deepEqual(app.attachments(), ['B-image']);
+});
+
 test('发送期间继续编辑的文字和新附件不被成功响应删除', async () => {
   const app = createComposer();
   app.changeText('第一条回复');
@@ -277,4 +317,6 @@ test('当前会话 409 保留文字与附件并允许重试，旧会话失败不
   assert.equal(app.text(), 'B 的草稿');
   assert.equal(app.draft('A'), '保留待重试');
   assert.equal(app.busy(), false);
+  app.switchTo('A');
+  assert.deepEqual(app.attachments(), ['retry-image']);
 });
