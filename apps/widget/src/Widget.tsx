@@ -233,6 +233,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     onSendStart,
   });
 
+  // 标题默认显示品牌名，不再向访客暴露内部会话 ID
   const displayTitle = title || 'AssistFlow 在线客服';
   const connectionText = keyInvalid
     ? '服务暂不可用'

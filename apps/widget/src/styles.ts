@@ -6,7 +6,7 @@ export default `
   font-size: 14px; padding: 8px 10px; text-align: left; font-family: inherit; }
 .quick-pop button:hover { background: #f1f5f9; }
 
-.afw { position: fixed; right: 20px; bottom: 128px; z-index: 2147483000;
+.afw { position: fixed; right: 20px; bottom: 24px; z-index: 2147483000;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   color: #243230; color-scheme: light; -webkit-font-smoothing: antialiased;
   /* 主题色变量：data-theme 传入后由行内样式覆盖 */

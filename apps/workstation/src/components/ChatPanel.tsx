@@ -128,8 +128,11 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
   // 只有真正带遮罩的移动端抽屉进入 history，平板/桌面的详情栏直接开关。
   const [showDetail, setShowDetail] = useState(false);
   const closeDetail = useHistoryBack(showDetail && detailOverlay, () => setShowDetail(false));
-  // 停靠模式（宽屏）：默认展开，收起/展开不进 history
-  const [dockOpen, setDockOpen] = useState(true);
+  // 停靠模式（宽屏）：默认收起详情栏，聊天区优先（P0：三栏常驻时 1280px 下聊天区只剩约 680px）
+  const [dockOpen, setDockOpen] = useState(false);
+  // P0：未认领的会话需先点「认领并回复」才启用发送；首条回复发出后服务端自动归属认领人
+  const [claimed, setClaimed] = useState(false);
+  useEffect(() => { setClaimed(false); }, [sessionId]);
   const detailVisible = docked ? dockOpen : showDetail;
   const hideDetail = () => {
     if (docked) setDockOpen(false);
@@ -174,13 +177,9 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
     <main className="chat">
       <div className="chat-head">
         <div className="chat-head-main">
-          <button
-            className="chat-head-name"
-            title={`${session.displayName}（${detailVisible ? '点击收起详情' : '点击查看会话详情'}）`}
-            onClick={toggleDetail}
-          >
+          <span className="chat-head-name">
             {shortName}
-          </button>
+          </span>
           <span className="chat-head-sub">
             <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection] || connection}</span>
             {host && <span className="chat-head-from">来自 {host}</span>}
@@ -199,6 +198,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
             onClick={toggleDetail}
           >
             <Icon name="panel-right" size={16} />
+            <span>详情</span>
           </button>
         </div>
       </div>
@@ -213,13 +213,15 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
           ) : (
             <MessageList messages={messages} customerName={shortName} status={status} currentAgentId={agent.id} />
           )}
-          {!session.assignedAgentId && session.status !== 'closed' && (
-            <div className="claim-hint-bar" role="status">
-              <Icon name="message-circle" size={15} />发送首条回复后，由你接待此会话。
+          {!session.assignedAgentId && session.status !== 'closed' && !claimed && (
+            <div className="claim-bar">
+              <button type="button" className="claim-btn" onClick={() => setClaimed(true)}>
+                认领并回复
+              </button>
             </div>
           )}
           <AgentAudit key={sessionId} sessionId={sessionId} tick={messages.length} />
-          <Composer sessionId={sessionId} agent={agent} onSent={applyServer} />
+          <Composer sessionId={sessionId} agent={agent} onSent={applyServer} disabled={!session.assignedAgentId && session.status !== 'closed' && !claimed} />
         </div>
         {detailVisible && (
           <>

@@ -135,9 +135,10 @@ button { font-family: inherit; }
 .message-action-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
 .tool-switches { display: flex; flex-direction: column; gap: 8px; }
 .field-hint { margin: 8px 0 0; font-size: 12px; color: #6c6f72; }
-.claim-hint-bar { display: flex; align-items: center; gap: 8px; padding: 10px 20px; font-size: 14px;
-  color: #89631b; background: #fffaf0; border-top: 1px solid #efe5ca; }
-.claim-hint-bar svg { flex: none; }
+/* P0：未认领会话的显性认领操作（替代原来只是一段文字的提示条） */
+.claim-bar { display: flex; padding: 10px 14px; border-top: 1px solid var(--line); }
+.claim-btn { flex: 1; background: var(--accent); border: none; border-radius: 8px; color: #fff; cursor: pointer; font-size: 14px; font-weight: 600; padding: 10px; transition: background .12s; }
+.claim-btn:hover { background: var(--accent-hover); }
 
 /* ---- 对话内 Markdown 渲染 ---- */
 .md-plain { white-space: pre-wrap; word-break: break-word; }
@@ -214,8 +215,7 @@ button { font-family: inherit; }
 .chat { flex: 1; display: flex; flex-direction: column; position: relative; min-width: 0; }
 .chat-head { min-height: 60px; padding: 10px 16px 10px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; color: var(--ink); gap: 16px; background: var(--surface); }
 .chat-head-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.chat-head-name { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: none; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: transparent; transition: text-decoration-color .15s; }
-.chat-head-name:hover { text-decoration-color: currentColor; }
+.chat-head-name { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; color: inherit; }
 .chat-head-sub { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--ink-3); min-width: 0; }
 .chat-head-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head-sub .conn { font-size: 12px; }
@@ -226,7 +226,7 @@ button { font-family: inherit; }
 .status-pill--warn { background: var(--st-attention-bg); color: var(--st-attention-fg); }
 .status-pill--human { background: var(--st-active-bg); color: var(--st-active-fg); }
 .status-pill--muted { background: var(--st-neutral-bg); color: var(--st-neutral-fg); }
-.head-icon-btn { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-3); cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+.head-icon-btn { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-3); cursor: pointer; font-size: 13px; transition: background .12s, color .12s, border-color .12s; }
 .head-icon-btn:hover { color: var(--ink); border-color: #d0d3d7; }
 .head-icon-btn.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-hover); }
 .list-wrap { position: relative; flex: 1; display: flex; min-height: 0; }
@@ -394,7 +394,7 @@ body.is-col-resizing, body.is-col-resizing * { cursor: col-resize !important; us
   .col { max-width: 86%; }
   .bubble { padding: 10px 12px; }
   .message-action { padding: 12px; }
-  .claim-hint-bar { padding: 10px 12px; }
+  .claim-bar { padding: 10px 12px; }
   .agent-audit { margin: 0 12px 8px; }
   .composer-wrap { padding: 12px; }
   .emoji-pop { width: calc(100% - 24px); left: 12px; }
@@ -883,8 +883,25 @@ body.is-col-resizing, body.is-col-resizing * { cursor: col-resize !important; us
 .canned-group-label { color: #989a9e; font-size: 12px; font-weight: 600; padding: 4px 10px 2px; }
 
 @media (min-width: 641px) and (max-width: 900px) {
-  /* 侧边详情面板在 641-900px 直接隐藏；≤640px 由下面的规则改为底部浮层 */
-  .detail-pane {position: fixed;height: auto;right: 0;}
+  /* P0：该区间详情栏此前是半吊子的 fixed（无 top/bottom/width），会以不定高度浮层盖住聊天区；
+     改为与 ≤640px 一致的底部抽屉 */
+  .detail-pane {
+    display: flex;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+    width: 100%; height: 61.8dvh;
+    flex-direction: column;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    box-shadow: 0 -8px 40px rgba(20,24,29,.2);
+  }
+  .detail-overlay {
+    display: block;
+    position: fixed; inset: 0; z-index: 59;
+    background: rgba(20,24,29,.4);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    animation: afw-fade .18s;
+  }
   .view-tabs button { padding: 6px 10px; font-size: 14px; }
 }
 

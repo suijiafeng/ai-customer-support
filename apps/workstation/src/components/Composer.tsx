@@ -75,9 +75,11 @@ interface ComposerProps {
   sessionId: string | null;
   agent: AgentIdentity;
   onSent?: (messages: UiMessage[]) => void;
+  // P0：未认领会话在点「认领并回复」前禁用输入与发送
+  disabled?: boolean;
 }
 
-export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
+export default function Composer({ sessionId, agent, onSent, disabled = false }: ComposerProps) {
   const [reply, setReply] = useState('');
   const getAttachments = useCallback(() => getAttachmentDraft(agent.id, sessionId), [agent.id, sessionId]);
   const { attachments: pending, sending: loading } = useSyncExternalStore(subscribeToAttachmentDrafts, getAttachments);
@@ -276,8 +278,9 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
             ref={replyInput}
             value={reply}
             rows={2}
-            placeholder="输入回复…"
+            placeholder={disabled ? '请先认领该会话' : '输入回复…'}
             aria-label="客服回复"
+            disabled={disabled}
             onChange={(e) => setReply(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
@@ -305,7 +308,7 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
             </div>
             <button
               className={`send-btn${loading ? ' loading' : ''}`}
-              disabled={!canSend || loading}
+              disabled={!canSend || loading || disabled}
               aria-busy={loading}
               onClick={send}
             >{loading ? '发送中…' : <><Icon name="send" size={14} />发送</>}</button>
